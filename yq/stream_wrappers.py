@@ -110,6 +110,4 @@ class InputBytesStreamWrapper(io.RawIOBase):
 
 
 def wrap_input_stream(stream, jq):
-    return io.TextIOWrapper(
-        InputBytesStreamWrapper(stream, jq), encoding=stream.encoding, errors=stream.errors, newline=""
-    )
+    return io.TextIOWrapper(InputBytesStreamWrapper(stream, jq), encoding="utf-8", errors=stream.errors, newline="")

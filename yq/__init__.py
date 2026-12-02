@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import locale
 import os
 import re
 import signal
@@ -177,7 +176,7 @@ def edit_in_place(path, yq_args):
     with open(path, "r+b", buffering=0) as target:
         if not stat.S_ISREG(os.fstat(target.fileno()).st_mode):
             raise OSError(f"--in-place requires a regular file: {path}")
-        encoding = locale.getpreferredencoding(do_setlocale=False)
+        encoding = "utf-8"
         source = io.StringIO(target.read().decode(encoding))
         source.name = path
         with io.StringIO() as output:
@@ -296,6 +295,8 @@ def yq(
     if not exit_func:
         exit_func = sys.exit
     converting_output = output_format != "json"
+    if converting_output and output_stream is sys.stdout and isinstance(output_stream, io.TextIOWrapper):
+        output_stream.reconfigure(encoding="utf-8")
 
     if yaml_frontmatter:
         if input_format != "yaml" or output_format not in {"json", "yaml", "annotated_yaml"}:
@@ -330,9 +331,7 @@ def yq(
                     if os.name == "posix":
                         flags |= os.O_NONBLOCK
                     fd = os.open(source, flags)
-                    source = input_stack.enter_context(
-                        open(fd, encoding=locale.getpreferredencoding(do_setlocale=False), newline="")  # noqa: SIM115
-                    )
+                    source = input_stack.enter_context(open(fd, encoding="utf-8", newline=""))  # noqa: SIM115
                     # Overlap handles until the next open completes. Closing
                     # the last handle first is costly on some filesystems.
                     if previous_source is not None:
@@ -573,6 +572,7 @@ def yq(
             stdout=subprocess.PIPE if converting_output else None,
             close_fds=False,
             universal_newlines=True,
+            encoding="utf-8",
             bufsize=64 * 1024,
         )
     except OSError as e:

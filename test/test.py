@@ -1949,6 +1949,121 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.assertEqual(self.run_yq("octal: 0o10", ["-y", "--yml-out-ver=1.2", "."]), "octal: 8\n")
         self.assertEqual(self.run_yq("'08'", ["-y", "--yml-out-ver=1.2", "."]), "'08'\n")
 
+    def _make_fake_jq(self, stdout_bytes=b""):
+        import threading
+        from unittest import mock
+
+        stdin_closed = threading.Event()
+        written = []
+
+        class CaptureStdin(io.StringIO):
+            def close(self):
+                if not self.closed:
+                    written.append(self.getvalue())
+                super().close()
+                stdin_closed.set()
+
+        proc = mock.MagicMock()
+        proc.stdin = CaptureStdin()
+        proc.stdout = io.TextIOWrapper(io.BufferedReader(io.BytesIO(stdout_bytes)), encoding="utf-8")
+        proc.returncode = None
+
+        def wait():
+            stdin_closed.wait(timeout=2)
+            proc.returncode = 0
+            return 0
+
+        proc.wait.side_effect = wait
+        proc.poll.side_effect = lambda: proc.returncode
+        return proc, written
+
+    def test_utf8_file_paths_under_cp1252_locale(self):
+        from unittest import mock
+
+        utf8_text = "\u201cHello\u201d"
+        with tempfile.TemporaryDirectory() as directory:
+            yaml_path = os.path.join(directory, "sample.yml")
+            with open(yaml_path, "wb") as stream:
+                stream.write(f"greeting: {utf8_text}\n".encode())
+
+            frontmatter_path = os.path.join(directory, "frontmatter.md")
+            with open(frontmatter_path, "wb") as stream:
+                stream.write(f"---\ngreeting: {utf8_text}\n---\nbody: {utf8_text}\n".encode())
+
+            toml_path = os.path.join(directory, "sample.toml")
+            with open(toml_path, "wb") as stream:
+                stream.write(f'greeting = "{utf8_text}"\n'.encode())
+
+            with mock.patch("locale.getpreferredencoding", return_value="cp1252"):
+                proc, written = self._make_fake_jq()
+                with mock.patch("yq.subprocess.Popen", return_value=proc) as popen:
+                    with self.assertRaises(SystemExit) as exc:
+                        cli([".", yaml_path])
+                    self.assertEqual(exc.exception.code, 0)
+                    self.assertEqual(popen.call_args.kwargs.get("encoding"), "utf-8")
+                    self.assertIn("\\u201cHello\\u201d", written[0])
+
+                proc, written = self._make_fake_jq()
+                with mock.patch("yq.subprocess.Popen", return_value=proc) as popen:
+                    with self.assertRaises(SystemExit) as exc:
+                        cli(["-F", ".", frontmatter_path])
+                    self.assertEqual(exc.exception.code, 0)
+                    self.assertEqual(popen.call_args.kwargs.get("encoding"), "utf-8")
+                    self.assertIn("\\u201cHello\\u201d", written[0])
+
+                proc, written = self._make_fake_jq()
+                with mock.patch("yq.subprocess.Popen", return_value=proc) as popen:
+                    with self.assertRaises(SystemExit) as exc:
+                        cli([".", toml_path], input_format="toml")
+                    self.assertEqual(exc.exception.code, 0)
+                    self.assertEqual(popen.call_args.kwargs.get("encoding"), "utf-8")
+                    self.assertIn("\\u201cHello\\u201d", written[0])
+
+                proc, _ = self._make_fake_jq(f'{{"greeting": "{utf8_text} \\u2603"}}\n'.encode())
+                with mock.patch("yq.subprocess.Popen", return_value=proc):
+                    cli(["-i", "-y", ".", yaml_path])
+                with open(yaml_path, "rb") as stream:
+                    self.assertEqual(stream.read().decode("utf-8"), f"greeting: {utf8_text} \u2603\n")
+
+    def test_utf8_stdio_cp1252_wrappers(self):
+        from unittest import mock
+
+        utf8_text = "\u201cHello\u201d \u2603"
+        with tempfile.TemporaryDirectory() as directory:
+            raw_toml_path = os.path.join(directory, "stdin.toml")
+            with open(raw_toml_path, "wb") as stream:
+                stream.write(f'greeting = "{utf8_text}"\n'.encode())
+            with open(raw_toml_path, "rb") as raw_toml:
+                cp1252_stdin = io.TextIOWrapper(raw_toml, encoding="cp1252")
+                proc, written = self._make_fake_jq()
+                with mock.patch("sys.stdin", cp1252_stdin), mock.patch("yq.subprocess.Popen", return_value=proc):
+                    with self.assertRaises(SystemExit) as exc:
+                        cli(["."], input_format="toml")
+                    self.assertEqual(exc.exception.code, 0)
+                    self.assertIn("\\u201cHello\\u201d \\u2603", written[0])
+
+            raw_yaml_path = os.path.join(directory, "stdin.md")
+            raw_stdout_path = os.path.join(directory, "stdout.md")
+            with open(raw_yaml_path, "wb") as stream:
+                stream.write(f"---\ngreeting: {utf8_text}\n---\nbody: {utf8_text}\n".encode())
+            with open(raw_yaml_path, "rb") as raw_yaml, open(raw_stdout_path, "wb") as raw_stdout:
+                cp1252_stdin = io.TextIOWrapper(raw_yaml, encoding="cp1252")
+                cp1252_stdout = io.TextIOWrapper(raw_stdout, encoding="cp1252")
+                proc, written = self._make_fake_jq(f'{{"greeting": "{utf8_text}"}}\n'.encode())
+                with mock.patch("sys.stdin", cp1252_stdin), mock.patch("sys.stdout", cp1252_stdout), mock.patch(
+                    "yq.subprocess.Popen", return_value=proc
+                ):
+                    with self.assertRaises(SystemExit) as exc:
+                        cli(["-yF", "."])
+                    self.assertEqual(exc.exception.code, 0)
+                    self.assertIn("\\u201cHello\\u201d \\u2603", written[0])
+                cp1252_stdout.close()
+            with open(raw_stdout_path, "rb") as stream:
+                self.assertEqual(
+                    stream.read().decode("utf-8"),
+                    f"---\ngreeting: {utf8_text}\n---\nbody: {utf8_text}\n",
+                )
+
 
 if yaml.__with_libyaml__:
 
