@@ -243,6 +243,18 @@ finally:
 
         self.assertEqual(self.run_yq(unusable_tty_input, ["--null-input", "-y", "."]), "null\n...\n")
 
+    @unittest.skipIf(subprocess.check_output(["jq", "--version"]) < b"jq-1.6", "Test options introduced in jq 1.6")
+    def test_null_input_with_positional_args(self):
+        from unittest import mock
+
+        tty_input = mock.Mock()
+        tty_input.isatty.return_value = True
+        for flag in "--args", "--jsonargs":
+            with self.subTest(flag=flag):
+                args = ["-n", "-y", flag, "$ARGS.positional", "42"]
+                expected = "- '42'\n" if flag == "--args" else "- 42\n"
+                self.assertEqual(self.run_yq(tty_input, args), expected)
+
     def test_from_file_option_positions(self):
         from unittest import mock
 

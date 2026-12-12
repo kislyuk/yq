@@ -137,8 +137,9 @@ def parse_cli_args_and_run_yq(args, input_format, program_name):
             elif "--jsonargs" in jq_args:
                 jq_filter_arg_loc = jq_args.index("--jsonargs") + 1
             jq_args.insert(jq_filter_arg_loc, args.jq_filter)
-            if null_input and not args.in_place:
-                args.input_streams.insert(0, input_stack.enter_context(open(os.devnull)))
+        # With --args or --jsonargs, the filter may be part of the jq options.
+        if null_input and not args.in_place:
+            args.input_streams.insert(0, input_stack.enter_context(open(os.devnull)))
         delattr(args, "jq_filter")
         in_place = args.in_place
         delattr(args, "in_place")
