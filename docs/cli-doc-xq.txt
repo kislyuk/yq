@@ -20,6 +20,8 @@ options:
   --xml-force-list ELT  Emit a list for elements with this name even if they occur only once (option can repeat)
   --xml-short-empty-elements
                         When transcoding back to XML, emit empty tags as self-closing tags
+  --xml-process-namespaces
+                        Expand XML prefixes to namespace URIs (incompatible with --xml-output)
   --in-place, -i        Edit files in place (no backup - use caution)
   --version             show the versions of xq and jq and exit
 

@@ -1713,6 +1713,27 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.run_yq("[1]", ["-x", "."], expect_exit_codes=[err])
 
+    def test_xq_process_namespaces(self):
+        import json
+
+        xml = b'<root xmlns:a="urn:one" xmlns:b="urn:two"><a:item>one</a:item><b:item>two</b:item></root>'
+        cmd = [sys.executable, "-m", "yq.xq"]
+        for flags, keys in (
+            ([], ("a:item", "b:item")),
+            (["--xml-process-namespaces"], ("urn:one:item", "urn:two:item")),
+        ):
+            with self.subTest(flags=flags):
+                result = subprocess.run([*cmd, *flags, ".root"], input=xml, capture_output=True, timeout=5, check=True)
+                root = json.loads(result.stdout)
+                self.assertEqual([root[key] for key in keys], ["one", "two"])
+
+        result = subprocess.run(
+            [*cmd, "--xml-process-namespaces", "-x", "."], input=xml, capture_output=True, timeout=5
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"cannot be combined with --xml-output", result.stderr)
+
     def test_xq_dtd(self):
         with tempfile.TemporaryFile() as tf:
             tf.write(b'<a><b c="d">e</b><b>f</b></a>')

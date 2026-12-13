@@ -288,6 +288,7 @@ def yq(
     jq_args=frozenset(),
     exit_func=None,
     yaml_frontmatter=False,
+    xml_process_namespaces=False,
 ):
     if not input_streams:
         input_streams = [sys.stdin]
@@ -296,6 +297,13 @@ def yq(
     if not exit_func:
         exit_func = sys.exit
     converting_output = output_format != "json"
+
+    if xml_process_namespaces and (input_format != "xml" or output_format == "xml"):
+        if input_format != "xml":
+            exit_func(f"{program_name}: --xml-process-namespaces requires XML input")
+        else:
+            exit_func(f"{program_name}: --xml-process-namespaces cannot be combined with --xml-output")
+        return
 
     if yaml_frontmatter:
         if input_format != "yaml" or output_format not in {"json", "yaml", "annotated_yaml"}:
@@ -413,6 +421,7 @@ def yq(
                 xml_doc = xmltodict.parse(
                     input_stream.buffer if isinstance(input_stream, io.TextIOWrapper) else input_stream.read(),
                     disable_entities=True,
+                    process_namespaces=xml_process_namespaces,
                     force_list=xml_force_list,
                     item_depth=xml_item_depth,
                     item_callback=emit_entry,

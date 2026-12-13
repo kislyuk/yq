@@ -135,6 +135,10 @@ the full doc into memory (for example, stream a `Wikipedia database dump <https:
 ``cat enwiki-*.xml.bz2 | bunzip2 | xq . --xml-item-depth=2``). Entity expansion and DTD resolution is disabled to avoid
 XML parsing vulnerabilities. Use ``python -m yq.xq`` if you want to ensure a specific Python runtime.
 
+By default, element names keep their XML prefixes. Use ``xq --xml-process-namespaces`` to expand prefixes to their
+namespace URIs before filtering, for example ``"urn:example:item"`` for ``<p:item xmlns:p="urn:example"/>``.
+This option cannot be combined with ``--xml-output``, which needs the original names and namespace declarations.
+
 TOML support
 ------------
 ``yq`` supports `TOML <https://toml.io/>`_ as well. The ``yq`` package installs an executable, ``tomlq``, which uses the
