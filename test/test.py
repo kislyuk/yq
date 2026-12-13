@@ -1728,7 +1728,7 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
                 self.assertEqual([root[key] for key in keys], ["one", "two"])
 
         result = subprocess.run(
-            [*cmd, "--xml-process-namespaces", "-x", "."], input=xml, capture_output=True, timeout=5
+            [*cmd, "--xml-process-namespaces", "-x", "."], input=xml, capture_output=True, timeout=5, check=False
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, b"")
