@@ -84,7 +84,8 @@ def _overlay_item(current, value):
             return current
         return [_new_plain_value(item) for item in value]
 
-    if _json_value(current) == value:
+    current_value = _json_value(current)
+    if current_value == value and isinstance(current_value, bool) == isinstance(value, bool):
         return current
 
     return _replacement_item(current, value)

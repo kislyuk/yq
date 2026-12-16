@@ -1775,6 +1775,13 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.assertEqual(self.run_yq(toml_doc, ["-T", ".foo"], input_format="toml"), "bar = 2 # bar\nbaz = 'x'\n")
 
+    def test_tomlq_roundtrip_boolean_number_edits(self):
+        source = "enabled = 1 # switch\ncount = false\n"
+        self.assertEqual(
+            self.run_yq(source, ["-T", ".enabled = true | .count = 0"], input_format="toml"),
+            "enabled = true # switch\ncount = 0\n",
+        )
+
     def test_abbrev_opt_collisions(self):
         with tempfile.TemporaryFile() as tf, tempfile.TemporaryFile() as tf2:
             self.assertEqual(
