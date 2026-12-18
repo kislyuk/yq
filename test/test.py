@@ -51,6 +51,24 @@ lol10: &lol10 [*lol9,*lol9,*lol9,*lol9,*lol9,*lol9,*lol9,*lol9,*lol9]
 
 
 class TestYq(unittest.TestCase):
+    def test_convert_jq_utf8_output_with_locale_encoding(self):
+        result = subprocess.run(
+            self.yq_command("-n", "-y", r'"\u201d"'),
+            input=b"",
+            capture_output=True,
+            # jq always emits UTF-8, even when Python defaults to the locale encoding.
+            env={
+                **os.environ,
+                "LC_ALL": "C",
+                "PYTHONCOERCECLOCALE": "0",
+                "PYTHONUTF8": "0",
+                "PYTHONIOENCODING": "utf-8",
+            },
+            timeout=5,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode("utf-8"))
+        self.assertEqual(yaml.safe_load(result.stdout), "\u201d")
+
     loader = yaml.SafeLoader
 
     @classmethod
