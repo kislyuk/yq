@@ -1628,6 +1628,43 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
                 source = "# unattached\n" + first + " # unattached inline\n# trailing\n---\n# second\nkey: value\n"
                 self.assertEqual(self.run_yq(source, ["-Y", "."]), first + "\n---\n# second\nkey: value\n")
 
+    def test_document_encodings(self):
+        from pathlib import Path
+
+        env = dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0", PYTHONIOENCODING="ascii:replace")
+        tomlq = [sys.executable, "-m", "yq.tomlq"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input"
+            for command, mode, document, encoding in [
+                (self.yq_command(), "-y", "---\nname: café\n", "utf-8"),
+                (self.yq_command(), "-Y", "---\nname: café\n", "utf-16"),
+                (tomlq, "-t", 'name = "café"\n', "utf-8"),
+            ]:
+                with self.subTest(mode=mode):
+                    data = document.encode(encoding)
+                    result = subprocess.check_output([*command, mode, "."], input=data, env=env, timeout=5)
+                    self.assertEqual(result.decode("utf-8").splitlines(), document.splitlines())
+
+                    path.write_bytes(data)
+                    length = subprocess.check_output([*command, ".name | length", path], env=env, timeout=5)
+                    self.assertEqual(length.strip(), b"4")
+                    subprocess.check_call([*command, "-i", mode, ".count = (.name | length)", path], env=env, timeout=5)
+                    count = "count = 4\n" if mode == "-t" else "count: 4\n"
+                    self.assertEqual(path.read_bytes(), (document + count).encode())
+
+    def test_invalid_utf8_toml(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "yq.tomlq", "-T", "."],
+            input=b'name = "caf\xe9"\n',
+            env=dict(os.environ, PYTHONIOENCODING="utf-8:replace"),
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"UnicodeDecodeError", result.stderr)
+        self.assertNotIn(b"Traceback", result.stderr)
+
     def test_in_place_yaml(self):
         with tempfile.NamedTemporaryFile() as tf, tempfile.NamedTemporaryFile() as tf2:
             tf.write(b"- foo\n- bar\n")
