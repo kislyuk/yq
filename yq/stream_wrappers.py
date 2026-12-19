@@ -69,13 +69,13 @@ class YAMLInputStreamWrapper:
         # Use a separate parser because the C and Python composers consume start
         # events differently. Replay their bounded read-ahead even on nonseekable input.
         self.recording = True
-        events = yaml.parse(self, Loader=loader_class)
+        loader = loader_class(self)
         try:
-            next(events)  # StreamStartEvent
-            event = next(events)
+            loader.get_event()  # StreamStartEvent
+            event = loader.get_event()
             return isinstance(event, yaml.events.DocumentStartEvent) and event.explicit
         finally:
-            events.close()
+            loader.dispose()
             self.recording = False
 
 
