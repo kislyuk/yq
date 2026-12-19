@@ -12,7 +12,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import locale
 import os
 import re
 import signal
@@ -20,7 +19,7 @@ import stat
 import subprocess
 import sys
 import threading
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import date, datetime, time
 from functools import partial
 
@@ -163,6 +162,8 @@ def parse_cli_args_and_run_yq(args, input_format, program_name):
             for path in input_streams:
                 edit_in_place(path, yq_args)
         else:
+            with suppress(AttributeError):  # StringIO has no encoding to configure.
+                sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
             yq(**yq_args)
 
 
@@ -177,12 +178,16 @@ def edit_in_place(path, yq_args):
     with open(path, "r+b", buffering=0) as target:
         if not stat.S_ISREG(os.fstat(target.fileno()).st_mode):
             raise OSError(f"--in-place requires a regular file: {path}")
-        encoding = locale.getpreferredencoding(do_setlocale=False)
-        source = io.StringIO(target.read().decode(encoding))
+        source: io.BytesIO | io.StringIO
+        if yq_args.get("input_format", "yaml") == "yaml" and not yq_args.get("yaml_frontmatter"):
+            # Let PyYAML detect the input encoding as it does for ordinary files.
+            source = io.BytesIO(target.read())
+        else:
+            source = io.StringIO(target.read().decode())
         source.name = path
         with io.StringIO() as output:
             yq(input_streams=[source], output_stream=output, **yq_args)
-            replacement = output.getvalue().encode(encoding)
+            replacement = output.getvalue().encode()
         try:
             target.seek(0)
             write_all(target, replacement)
@@ -330,9 +335,7 @@ def yq(
                     if os.name == "posix":
                         flags |= os.O_NONBLOCK
                     fd = os.open(source, flags)
-                    source = input_stack.enter_context(
-                        open(fd, encoding=locale.getpreferredencoding(do_setlocale=False), newline="")  # noqa: SIM115
-                    )
+                    source = input_stack.enter_context(open(fd, encoding="utf-8", newline=""))  # noqa: SIM115
                     # Overlap handles until the next open completes. Closing
                     # the last handle first is costly on some filesystems.
                     if previous_source is not None:
