@@ -1823,19 +1823,13 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.run_yq(bomb_yaml, ["."], expect_exit_codes=["yq: Error: detected unsafe YAML entity expansion"])
 
     def test_yaml_merge_expansion_defense(self):
-        # Each level collapses to {k: v}, but flattening the merges copies 4**level pairs.
-        # Keep the payload small and lower the limit so a regression cannot exhaust memory.
-        for merge_sequence in True, False:
-            source = "a0: &a0\n  k: v\n"
-            for level in range(1, 7):
-                source += f"a{level}: &a{level}\n"
-                if merge_sequence:
-                    aliases = ", ".join([f"*a{level - 1}"] * 4)
-                    source += f"  <<: [{aliases}]\n"
-                else:
-                    source += f"  <<: *a{level - 1}\n" * 4
+        # The inner and outer merges each visit 64 mappings of 64 pairs.
+        # The final JSON stays small even when PyYAML deduplicates merged keys.
+        for alias in "*a", "[*a]":
+            source = "base: &a\n" + "".join(f"  k{i}: v\n" for i in range(64))
+            source += "result:\n  <<:\n" + f"    - <<: {alias}\n" * 64
             for output_args in [], ["-y"], ["-Y"]:
-                with self.subTest(merge_sequence=merge_sequence, output_args=output_args):
+                with self.subTest(alias=alias, output_args=output_args):
                     self.run_yq(
                         source,
                         [*output_args, "--max-expansion-factor", "4", "."],
@@ -1843,8 +1837,8 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
                     )
             # A larger configured budget allows the same input, and resets for each document.
             self.assertEqual(
-                self.run_yq("---\n".join([source] * 3), ["-y", "--max-expansion-factor", "32", ".a6"]),
-                "k: v\n" + "---\nk: v\n" * 2,
+                self.run_yq("---\n".join([source] * 3), ["-y", "--max-expansion-factor", "8", ".result | {k0}"]),
+                "k0: v\n" + "---\nk0: v\n" * 2,
             )
 
     def test_yaml_merge_expansion_rejected_before_json(self):
