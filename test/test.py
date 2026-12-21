@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 
 import io
+import json
 import os
 import platform
 import subprocess
@@ -1936,6 +1937,18 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         ]
         yaml_doc = "".join(f"- '{value}'\n" for value in numeric_strings)
         self.assertEqual(self.run_yq(yaml_doc, ["-y", "."]), yaml_doc)
+
+    def test_yaml_output_escapes_next_line_character(self):
+        # U+0085 is a line break to a YAML parser, so it must not be emitted raw.
+        values = ["a\x85b", "\x85", "x\x85\ny", " \x85 ", "a\u2028b"]
+        jq_filter = "{v: .}"
+        for output_arg in "-y", "-Y":
+            for value in values:
+                with self.subTest(output_arg=output_arg, value=value):
+                    output = self.run_yq(json.dumps(value), [output_arg, jq_filter])
+                    self.assertNotIn("\x85", output)
+                    self.assertEqual(yaml.safe_load(output), {"v": value})
+        self.assertEqual(self.run_yq('"a\\u0085b"', ["-y", "."]), '"a\\Nb"\n')
 
     def test_yaml_single_letter_boolean_strings(self):
         values = ["y", "Y", "n", "N"]
