@@ -66,6 +66,15 @@ class JQArgumentAction(argparse.Action):
 
 
 class Parser(argparse.ArgumentParser):
+    def _get_nargs_pattern(self, action):
+        # Match newer CPython argparse behavior on older Python releases:
+        # fixed integer nargs on options accept dash-prefixed values (e.g.,
+        # --arg value -bar) instead of rejecting them as options. Exact "--"
+        # remains an option terminator in argparse._parse_known_args.
+        if action.option_strings and isinstance(action.nargs, int) and action.nargs > 0:
+            return f"([AO]{{{action.nargs}}})"
+        return super()._get_nargs_pattern(action)
+
     def print_help(self, *args, **kwargs):
         yq_help = argparse.ArgumentParser.format_help(self).splitlines()
         print("\n".join([f"usage: {self.prog} [options] <jq filter> [input file...]"] + yq_help[2:] + [""]))
