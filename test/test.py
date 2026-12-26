@@ -1750,6 +1750,19 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.run_yq("[1]", ["-x", "."], expect_exit_codes=[err])
 
+    def test_xq_namespaces(self):
+        doc = '<doc xmlns:p="urn:example"><p:item>text</p:item></doc>'
+        for options, name in [
+            ([], "p:item"),
+            (["--xml-process-namespaces"], "urn:example:item"),
+            (["--xml-namespaces", '{"urn:example": "ex"}'], "ex:item"),
+            (["--xml-namespaces", '{"urn:example": null}'], "item"),
+        ]:
+            with self.subTest(options=options):
+                result = self.run_yq(doc, ["-y", *options, ".doc"], input_format="xml")
+                self.assertEqual(yaml.safe_load(result)[name], "text")
+        self.run_yq(doc, ["--xml-namespaces", "[]", "."], input_format="xml", expect_exit_codes={2})
+
     def test_xq_dtd(self):
         with tempfile.TemporaryFile() as tf:
             tf.write(b'<a><b c="d">e</b><b>f</b></a>')
