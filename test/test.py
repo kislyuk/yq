@@ -1652,6 +1652,32 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
                     count = "count = 4\n" if mode == "-t" else "count: 4\n"
                     self.assertEqual(path.read_bytes(), (document + count).encode())
 
+    def test_utf8_jq_output_with_legacy_stdio_encoding(self):
+        import json
+        from pathlib import Path
+
+        # The closing smart quote has a UTF-8 continuation byte (0x9d)
+        # that cannot be decoded using the Windows cp1252 codec.
+        document = "greeting: “Hello”\n"
+        env = dict(os.environ, LC_ALL="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0", PYTHONIOENCODING="cp1252:strict")
+        data = document.encode("utf-8")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "input.yml"
+            path.write_bytes(data)
+            for mode in ([], ["-y"]):
+                for sources in ([], [path]):
+                    with self.subTest(mode=mode, sources=sources):
+                        result = subprocess.check_output(
+                            [*self.yq_command(), *mode, ".", *sources],
+                            input=None if sources else data,
+                            env=env,
+                            timeout=5,
+                        )
+                        if mode:
+                            self.assertEqual(result.decode("utf-8"), document)
+                        else:
+                            self.assertEqual(json.loads(result), {"greeting": "“Hello”"})
+
     def test_invalid_utf8_toml(self):
         result = subprocess.run(
             [sys.executable, "-m", "yq.tomlq", "-T", "."],
