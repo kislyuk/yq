@@ -293,6 +293,8 @@ def yq(
     jq_args=frozenset(),
     exit_func=None,
     yaml_frontmatter=False,
+    xml_process_namespaces=False,
+    xml_namespaces=None,
 ):
     if not input_streams:
         input_streams = [sys.stdin]
@@ -417,6 +419,8 @@ def yq(
                     input_stream.buffer if isinstance(input_stream, io.TextIOWrapper) else input_stream.read(),
                     disable_entities=True,
                     force_list=xml_force_list,
+                    process_namespaces=xml_process_namespaces or xml_namespaces is not None,
+                    namespaces=xml_namespaces,
                     item_depth=xml_item_depth,
                     item_callback=emit_entry,
                 )
