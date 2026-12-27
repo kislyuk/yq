@@ -1931,11 +1931,20 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
             "1e-10",
             "23695230e640",
             ".5",
+            "-.5",
+            "+.5",
+            "-.5e3",
             ".inf",
             ".nan",
         ]
         yaml_doc = "".join(f"- '{value}'\n" for value in numeric_strings)
         self.assertEqual(self.run_yq(yaml_doc, ["-y", "."]), yaml_doc)
+
+        # a string must still be a string when yq reads its own output back
+        for value in "-.5", "+.5", "-.5e3":
+            with self.subTest(value=value):
+                dumped = self.run_yq(f"a: '{value}'", ["-y", "."])
+                self.assertEqual(self.run_yq(dumped, ["-y", ".a | type"]), "string\n...\n")
 
     def test_yaml_single_letter_boolean_strings(self):
         values = ["y", "Y", "n", "N"]
