@@ -1526,6 +1526,35 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.assertEqual(document["parent"][make_mapping_comment_key("inline", hash_key("child"))], ["inside"])
         self.assertNotIn(make_mapping_comment_key("inline", hash_key("parent")), document)
 
+    def test_yaml_flow_collection_inline_comment_roundtrip(self):
+        identical_sources = [
+            "a: [1, 2] # trailing sequence\n",
+            "a: {x: 1, z: 2} # trailing mapping\n",
+            "- [1, 2] # item sequence\n- {x: 1} # item mapping\n",
+        ]
+        for source in identical_sources:
+            for extra_args in [], ["--no-expand-aliases"]:
+                with self.subTest(source=source, extra_args=extra_args):
+                    self.assertEqual(self.run_yq(source, ["-Y", *extra_args, "."]), source)
+
+        sources = [
+            "a: [1 # one\n  , 2]\n",
+            "a: {x: 1 # one\n  , z: 2}\n",
+            "a: [[1, 2] # inner\n  , 3] # outer\n",
+        ]
+        expected_comments = {
+            "a: [1 # one\n  , 2]\n": "# one",
+            "a: {x: 1 # one\n  , z: 2}\n": "# one",
+            "a: [[1, 2] # inner\n  , 3] # outer\n": "# inner",
+        }
+        for source in sources:
+            with self.subTest(source=source):
+                result = self.run_yq(source, ["-Y", "."])
+                self.assertEqual(yaml.safe_load(result), yaml.safe_load(source))
+                self.assertIn(expected_comments[source], result)
+                if source.startswith("a: [["):
+                    self.assertIn("# outer", result)
+
     def test_yaml_comment_consumption_out_of_source_order(self):
         from yq.loader import get_loader
         from yq.yaml_support import consume_comments_for_node
