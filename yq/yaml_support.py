@@ -11,8 +11,10 @@ from yaml.events import (
     AliasEvent,
     CollectionStartEvent,
     MappingEndEvent,
+    MappingStartEvent,
     ScalarEvent,
     SequenceEndEvent,
+    SequenceStartEvent,
 )
 from yaml.serializer import Serializer
 
@@ -82,10 +84,28 @@ def consume_comments_for_node(
     inline_lines = {anchor_node.end_mark.line}
     if value_node is not None:
         inline_lines.add(value_node.end_mark.line)
+    enclosing_nodes = loader.constructing_nodes
     for line in sorted(inline_lines):
-        comment = loader.yaml_comments_inline.pop(line, None)
-        if comment is not None:
-            result[COMMENT_PLACEMENT_INLINE].append(comment)
+        if line not in loader.yaml_comments_inline:
+            continue
+        comment_index = loader.yaml_comment_inline_indices[line]
+        own_end = -1
+        for candidate in (anchor_node, value_node):
+            if candidate is not None and candidate.end_mark.line == line:
+                bound = candidate.end_mark.index
+                if bound < comment_index and bound > own_end:
+                    own_end = bound
+        if own_end < 0:
+            continue
+        best_end = own_end
+        for enclosing in enclosing_nodes:
+            if enclosing.end_mark.line == line:
+                end = enclosing.end_mark.index
+                if best_end < end < comment_index:
+                    best_end = end
+        if own_end == best_end:
+            loader.yaml_comment_inline_indices.pop(line, None)
+            result[COMMENT_PLACEMENT_INLINE].append(loader.yaml_comments_inline.pop(line))
 
     return result
 
@@ -94,8 +114,17 @@ class CommentPreservingLoader(yaml.SafeLoader):
     def __init__(self, stream: Any) -> None:
         self.yaml_comments_before: deque[YamlComment] = deque()
         self.yaml_comments_inline: dict[int, str] = {}
+        self.yaml_comment_inline_indices: dict[int, int] = {}
+        self.constructing_nodes: list[Any] = []
         self.yaml_document_constructed = False
         super().__init__(stream)
+
+    def construct_object(self, node: Any, deep: bool = False) -> Any:
+        self.constructing_nodes.append(node)
+        try:
+            return super().construct_object(node, deep=deep)
+        finally:
+            self.constructing_nodes.pop()
 
     def parse_document_start(self) -> Any:
         # yq constructs each document before advancing to the next one. Clear
@@ -103,6 +132,7 @@ class CommentPreservingLoader(yaml.SafeLoader):
         if self.yaml_document_constructed:
             self.yaml_comments_before.clear()
             self.yaml_comments_inline.clear()
+            self.yaml_comment_inline_indices.clear()
             self.yaml_document_constructed = False
         return super().parse_document_start()
 
@@ -129,6 +159,7 @@ class CommentPreservingLoader(yaml.SafeLoader):
                 value = "".join(chunks)
                 if inline:
                     self.yaml_comments_inline[mark.line] = value
+                    self.yaml_comment_inline_indices[mark.line] = mark.index
                 else:
                     self.yaml_comments_before.append(YamlComment(value=value, line=mark.line))
             if self.scan_line_break():
@@ -139,6 +170,10 @@ class CommentPreservingLoader(yaml.SafeLoader):
 
 
 class CommentPreservingDumperMixin(Emitter):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._flow_inline_comments: dict[int, list[str]] = {}
+        super().__init__(*args, **kwargs)
+
     def serialize_node(self, node: Any, parent: Any, index: Any) -> None:
         before = node.yaml_comment_before if hasattr(node, "yaml_comment_before") else None
         inline = node.yaml_comment_inline if hasattr(node, "yaml_comment_inline") else None
@@ -165,12 +200,25 @@ class CommentPreservingDumperMixin(Emitter):
         finally:
             dumper.emit = original_emit
 
+    def _is_flow_collection_start(self) -> bool:
+        if not isinstance(self.event, (SequenceStartEvent, MappingStartEvent)):
+            return False
+        if self.flow_level or self.canonical or self.event.flow_style:
+            return True
+        if isinstance(self.event, SequenceStartEvent):
+            return self.check_empty_sequence()
+        return self.check_empty_mapping()
+
     def expect_node(
         self, root: bool = False, sequence: bool = False, mapping: bool = False, simple_key: bool = False
     ) -> Any:
         if not (root or simple_key) and isinstance(self.event, CollectionStartEvent):
             if hasattr(self.event, "yaml_comment_inline"):
-                self.write_inline_comments(self.event.yaml_comment_inline)
+                inline = cast(Any, self.event).yaml_comment_inline
+                if self._is_flow_collection_start():
+                    self._flow_inline_comments[self.flow_level] = inline
+                else:
+                    self.write_inline_comments(inline)
         return Emitter.expect_node(self, root=root, sequence=sequence, mapping=mapping, simple_key=simple_key)
 
     def expect_block_mapping_key(self, first: bool = False) -> Any:
@@ -198,6 +246,14 @@ class CommentPreservingDumperMixin(Emitter):
             self.write_comment(comment)
             self.write_line_break()
 
+    def write_indicator(
+        self, indicator: str, need_whitespace: bool, whitespace: bool = False, indention: bool = False
+    ) -> None:
+        Emitter.write_indicator(self, indicator, need_whitespace, whitespace=whitespace, indention=indention)
+        if indicator in ("]", "}") and self.flow_level in self._flow_inline_comments:
+            comments = self._flow_inline_comments.pop(self.flow_level)
+            self.write_inline_comments(comments)
+
     def write_inline_comments(self, comments: list[str] | None) -> None:
         if not comments:
             return
@@ -206,6 +262,8 @@ class CommentPreservingDumperMixin(Emitter):
             self.write_line_break()
             self.write_indent()
             self.write_comment(comment)
+        if self.flow_level:
+            self.write_line_break()
 
     def write_comment(self, comment: str) -> None:
         emitter = cast(Any, self)
