@@ -1812,6 +1812,18 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.assertEqual(self.run_yq(toml_doc, ["-T", ".foo"], input_format="toml"), "bar = 2 # bar\nbaz = 'x'\n")
 
+        def test_tomlq_roundtrip_boolean_number_changes(self):
+        source = "a = 1 # a\nb = 0 # b\nc = true # c\nd = false # d\narr = [1,  false] # arr\n"
+        self.assertEqual(self.run_yq(source, ["-T", "."], input_format="toml"), source)
+        self.assertEqual(
+            self.run_yq(
+                source,
+                ["-T", ".a=true | .b=false | .c=1 | .d=0 | .arr[0]=true | .arr[1]=0"],
+                input_format="toml",
+            ),
+            "a = true # a\nb = false # b\nc = 1 # c\nd = 0 # d\narr = [true,  0] # arr\n",
+        )
+
     def test_abbrev_opt_collisions(self):
         with tempfile.TemporaryFile() as tf, tempfile.TemporaryFile() as tf2:
             self.assertEqual(
