@@ -1812,6 +1812,32 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.assertEqual(self.run_yq(toml_doc, ["-T", ".foo"], input_format="toml"), "bar = 2 # bar\nbaz = 'x'\n")
 
+    def test_tomlq_roundtrip_reserved_key(self):
+        command = [sys.executable, "-m", "yq.tomlq"]
+        for document in (
+            b'__tomlq_meta__ = "user data"\n',
+            b'[table]\n__tomlq_meta__ = "user data"\n',
+            b'[[tables]]\n__tomlq_meta__ = "user data"\n',
+            b'inline = { __tomlq_meta__ = "user data" }\n',
+        ):
+            with self.subTest(document=document):
+                result = subprocess.run([*command, "-T", "."], input=document, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"__tomlq_meta__", result.stderr)
+                self.assertIn(b"--toml-output", result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+                self.assertEqual(result.stdout, b"")
+                plain = subprocess.check_output([*command, "-t", "."], input=document)
+                self.assertIn(b'__tomlq_meta__ = "user data"', plain)
+
+                with tempfile.NamedTemporaryFile() as tf:
+                    tf.write(document)
+                    tf.flush()
+                    result = subprocess.run([*command, "-iT", ".", tf.name], capture_output=True, check=False)
+                    self.assertEqual(result.returncode, 1)
+                    tf.seek(0)
+                    self.assertEqual(tf.read(), document)
+
     def test_abbrev_opt_collisions(self):
         with tempfile.TemporaryFile() as tf, tempfile.TemporaryFile() as tf2:
             self.assertEqual(
