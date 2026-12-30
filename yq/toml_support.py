@@ -9,6 +9,8 @@ TOML_META_KEY = "__tomlq_meta__"
 
 def tomlkit_to_json(value, use_annotations=False):
     if isinstance(value, (TOMLDocument, Table, InlineTable)):
+        if use_annotations and TOML_META_KEY in value:
+            raise ValueError(f"{TOML_META_KEY} is reserved for TOML roundtrip metadata; use --toml-output (-t) instead")
         result = {}
         for key, item in value.items():
             result[key] = tomlkit_to_json(item, use_annotations=use_annotations)
