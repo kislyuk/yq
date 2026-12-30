@@ -143,6 +143,10 @@ transcoding is available with the ``tomlq --toml-output``/``tomlq -t`` option. U
 to preserve TOML comments, whitespace, and formatting metadata while editing. Use ``python -m yq.tomlq`` if you want to
 ensure a specific Python runtime.
 
+The roundtrip mode reserves the key ``__tomlq_meta__`` for formatting metadata.
+If an input document contains that key at any depth, ``-T`` reports an error rather than overwriting its value.
+Use ``-t`` for these documents, or omit the TOML output option to query them as JSON.
+
 .. admonition:: Compatibility note
 
  This package's release series available on PyPI begins with version 2.0.0. Versions of ``yq`` prior to 2.0.0 are
