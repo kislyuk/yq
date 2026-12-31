@@ -69,6 +69,20 @@ class TestYq(unittest.TestCase):
     def yq_command(self, *args):
         return self.python_command("import runpy; runpy.run_module('yq', run_name='__main__')", *args)
 
+    def xq_json(self, input_data, args):
+        # JSON output goes straight to jq's stdout, which the in-process runner does not capture.
+        result = subprocess.run(
+            self.python_command("import sys; from yq import cli; cli(sys.argv[1:], input_format='xml')", *args),
+            input=input_data,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=False,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
     def run_yq(self, input_data, args, expect_exit_codes=None, input_format="yaml"):
         if expect_exit_codes is None:
             expect_exit_codes = {os.EX_OK}
@@ -1727,6 +1741,30 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.assertTrue(self.run_yq("<foo/>", ["-x", "--xml-dtd", "."], input_format="xml").startswith("<?xml"))
         self.assertTrue(self.run_yq("<foo/>", ["-x", "--xml-root=R", "."], input_format="xml").startswith("<R>"))
         self.assertEqual(self.run_yq("<foo/>", ["--xml-force-list=foo", "."], input_format="xml"), "")
+        # A bare URI is not a legal XML element name, so the unprefixed case is read back as JSON.
+        namespaced = '<root xmlns:a="http://a"><a:x>1</a:x></root>'
+        self.assertEqual(
+            self.xq_json(namespaced, ["--xml-process-namespaces", ".root | keys"]),
+            '[\n  "@xmlns",\n  "http://a:x"\n]\n',
+        )
+        self.assertEqual(
+            self.run_yq(
+                namespaced,
+                ["-x", "--xml-process-namespaces", "--xml-namespace", "a=http://a", '.root["a:x"] | {"a:x": .}'],
+                input_format="xml",
+            ),
+            "<a:x>1</a:x>\n",
+        )
+        self.assertEqual(
+            self.xq_json(namespaced, ["--xml-process-namespaces", "--xml-namespace==http://a", ".root | keys"]),
+            '[\n  "@xmlns",\n  "x"\n]\n',
+        )
+        self.run_yq(
+            "<root/>",
+            ["--xml-namespace=a", "."],
+            input_format="xml",
+            expect_exit_codes=["yq: --xml-namespace must be PREFIX=URI, got 'a'"],
+        )
 
         self.assertEqual(self.run_yq("<a><b/></a>", ["-y", "."], input_format="xml"), "a:\n  b: null\n")
         self.assertEqual(

@@ -244,6 +244,21 @@ def load_yaml_docs(in_stream, out_stream, jq, loader_class, max_expansion_factor
     return doc_count
 
 
+def xml_namespace_map(namespaces, program_name, exit_func):
+    # xmltodict looks a name up by its URI and replaces that URI with the mapped
+    # prefix, so the dict is {uri: prefix}. A false value drops the prefix.
+    if not namespaces:
+        return None
+    mapped = {}
+    for spec in namespaces:
+        prefix, separator, uri = spec.partition("=")
+        if not separator or not uri:
+            exit_func(f"{program_name}: --xml-namespace must be PREFIX=URI, got {spec!r}")
+            return None
+        mapped[uri] = prefix or None
+    return mapped
+
+
 def emit_xml_entry(path, entry, *, out_stream):
     json.dump(entry, out_stream, cls=JSONDateTimeEncoder)
     out_stream.write("\n")
@@ -284,6 +299,8 @@ def yq(
     xml_dtd=False,
     xml_force_list=frozenset(),
     xml_short_empty_elements=False,
+    xml_process_namespaces=False,
+    xml_namespaces=None,
     explicit_start=False,
     explicit_end=False,
     expand_merge_keys=True,
@@ -419,6 +436,8 @@ def yq(
                     force_list=xml_force_list,
                     item_depth=xml_item_depth,
                     item_callback=emit_entry,
+                    process_namespaces=xml_process_namespaces,
+                    namespaces=xml_namespace_map(xml_namespaces, program_name, exit_func),
                 )
                 if xml_doc or converting_output:
                     emit_entry(None, xml_doc)
