@@ -419,6 +419,90 @@ finally:
                 yq(input_streams=[io.StringIO(json.dumps({}))], jq_args=args)
             self.assertEqual(popen.call_args.args[0], ["jq", *args])
 
+    def test_jq_dash_prefixed_arg_values(self):
+        # Exact issue #186 repro and dash-prefixed values matching flags/options.
+        repro = ["-n", "--arg", "name", "foo", "--arg", "value", "-bar", '{"name":$name,"value":$value}']
+        expected = subprocess.run(["jq", *repro], input=b"", capture_output=True, check=True)
+        result = subprocess.run(self.yq_command(*repro), input=b"", capture_output=True, timeout=5, check=True)
+        self.assertEqual((result.stdout, result.stderr), (expected.stdout, expected.stderr))
+
+        for value in [
+            "-bar",
+            "--bar",
+            "--yaml-output",
+            "-y",
+            "--raw-output",
+            "-r",
+            "--help",
+            "--version",
+            "-",
+            "-1",
+            "-rcj",
+            "--width=5",
+            "--arg",
+        ]:
+            with self.subTest(value=value):
+                args = ["-n", "--arg", "value", value, "$value"]
+                expected = subprocess.run(["jq", *args], input=b"", capture_output=True, check=True)
+                result = subprocess.run(self.yq_command(*args), input=b"", capture_output=True, timeout=5, check=True)
+                self.assertEqual((result.stdout, result.stderr), (expected.stdout, expected.stderr))
+
+                yaml_result = subprocess.run(
+                    self.yq_command("-n", "-y", "--arg", "value", value, "{value:$value}"),
+                    input=b"",
+                    capture_output=True,
+                    timeout=5,
+                    check=True,
+                )
+                self.assertEqual(yaml_result.stderr, b"")
+                self.assertEqual(yaml.safe_load(yaml_result.stdout), {"value": value})
+
+        # yq options before and after dash-prefixed --arg values still apply.
+        result = subprocess.run(
+            self.yq_command("-n", "--arg", "value", "-bar", "-y", "{value:$value}"),
+            input=b"",
+            capture_output=True,
+            timeout=5,
+            check=True,
+        )
+        self.assertEqual((result.stdout, result.stderr), (b"value: -bar\n", b""))
+
+        # The "--" separator before or after --arg pairs stays a positional boundary
+        # on Python versions whose parse_known_intermixed_args preserves "--".
+        if sys.version_info >= (3, 13):
+            from yq.parser import get_parser
+
+            args, remaining = get_parser("yq", "").parse_known_intermixed_args(["-n", "--", "--arg", "a", "-b"])
+            self.assertEqual(remaining, [])
+            self.assertEqual(args.jq_options, [("-n", [])])
+            self.assertEqual((args.jq_filter, args.input_streams), ("--arg", ["a", "-b"]))
+
+            args, remaining = get_parser("yq", "").parse_known_intermixed_args(["-n", "--arg", "a", "-b", "--", "-c"])
+            self.assertEqual(remaining, [])
+            self.assertEqual(args.jq_options, [("-n", []), ("--arg", ["a", "-b"])])
+            self.assertEqual((args.jq_filter, args.input_streams), ("-c", []))
+
+        # argjson preserves valid negative JSON and passes invalid dash values to jq.
+        for value in ["-1", "-bar"]:
+            with self.subTest(argjson_value=value):
+                args = ["-n", "--argjson", "x", value, "$x"]
+                expected = subprocess.run(["jq", *args], input=b"", capture_output=True, check=False)
+                result = subprocess.run(self.yq_command(*args), input=b"", capture_output=True, timeout=5, check=False)
+                self.assertEqual(result.returncode, expected.returncode)
+                self.assertEqual((result.stdout, result.stderr), (expected.stdout, expected.stderr))
+
+        # Normal malformed --arg diagnostics are preserved without tracebacks.
+        for args in [
+            ["-n", "--arg"],
+            ["-n", "--arg", "name"],
+            ["-n", "--arg=name", "value", "$name"],
+        ]:
+            with self.subTest(malformed_args=args):
+                result = subprocess.run(self.yq_command(*args), input=b"", capture_output=True, timeout=5, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"argument --arg: expected 2 arguments", result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
+
     def test_json_pull_parsing(self):
         import json
 
