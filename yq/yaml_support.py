@@ -202,7 +202,7 @@ class CommentPreservingDumperMixin(Emitter):
 
     def write_inline_comments(self, comments: list[str]) -> None:
         for i, comment in enumerate(comments):
-            if i:
+            if i or (self.flow_level and self.whitespace):
                 self.write_indent()
             self.write_indicator("#" + comment, need_whitespace=True)
         if self.flow_level:
