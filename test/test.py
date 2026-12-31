@@ -1517,14 +1517,23 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         source = "#\n#no-space\n#  two spaces\n#\ttab\nvalue: x #inline\nother: z #  two spaces\n"
         self.assertEqual(self.run_yq(source, ["-Y", "."]), source)
 
-    def test_yaml_nested_flow_comment_ownership(self):
-        from yq.loader import get_loader, hash_key
-        from yq.yaml_support import make_mapping_comment_key
-
-        source = "parent: {child: value #inside\n}\n"
-        document = yaml.load(source, Loader=get_loader(use_annotations=True))
-        self.assertEqual(document["parent"][make_mapping_comment_key("inline", hash_key("child"))], ["inside"])
-        self.assertNotIn(make_mapping_comment_key("inline", hash_key("parent")), document)
+    def test_yaml_flow_comment_roundtrip(self):
+        for source in (
+            "a: [1, 2] # trailing\nb: {x: 1, z: 2} # mapping\n",
+            "a: [] # empty\nb: {} # empty\n",
+            "parent: {child: value #inside\n  }\n",
+            "a: [1, 2 # second\n  , 3] # all\n",
+            "a: [1, # first\n  2]\n",
+            "- [1 #\n  , 2] # list\n",
+            "a: [[1, 2] # inner\n  , 3] # outer\n",
+        ):
+            with self.subTest(source=source):
+                result = self.run_yq(source, ["-Y", "."])
+                self.assertEqual(yaml.safe_load(result), yaml.safe_load(source))
+                self.assertEqual(result, source)
+        self.assertEqual(
+            self.run_yq("a: [ # empty\n]\nb: [1, # last\n]\n", ["-Y", "."]), "a: [] # empty\nb: [1] # last\n"
+        )
 
     def test_yaml_comment_consumption_out_of_source_order(self):
         from yq.loader import get_loader

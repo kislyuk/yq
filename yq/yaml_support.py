@@ -7,13 +7,8 @@ from typing import Any, NamedTuple, cast
 
 import yaml
 from yaml.emitter import Emitter
-from yaml.events import (
-    AliasEvent,
-    CollectionStartEvent,
-    MappingEndEvent,
-    ScalarEvent,
-    SequenceEndEvent,
-)
+from yaml.events import NodeEvent
+from yaml.nodes import CollectionNode
 from yaml.serializer import Serializer
 
 COMMENT_PLACEMENT_BEFORE = "before"
@@ -21,7 +16,7 @@ COMMENT_PLACEMENT_INLINE = "inline"
 
 yaml_value_comment_annotation_re = re.compile(r"^__yq_comment_(?P<placement>before|inline)_(?P<key>.+)__$")
 yaml_item_comment_annotation_re = re.compile(
-    r"^__yq_comment_(?P<placement>before|inline)_(?P<key>\d+)_(?P<value>.+)__$"
+    r"^__yq_comment_(?P<placement>before|inline)_(?P<key>\d+)_(?P<value>.*)__$"
 )
 
 
@@ -53,12 +48,12 @@ def normalize_comment_values(value: Any) -> list[str]:
     return [str(value)]
 
 
-def consume_comments_before_node(loader: CommentPreservingLoader, anchor_node: Any) -> list[str]:
+def consume_comments_before(loader: CommentPreservingLoader, line: int) -> list[str]:
     result = []
     comments = loader.yaml_comments_before
     # Claim leading comments before constructing children. Aliases can revisit
     # earlier source lines; already attached comments must not be consumed again.
-    while comments and comments[0].line < anchor_node.start_mark.line:
+    while comments and comments[0].line < line:
         result.append(comments.popleft().value)
     return result
 
@@ -69,23 +64,33 @@ def consume_comments_for_node(
     value_node: Any | None = None,
     *,
     before_comments: list[str] | None = None,
+    parent: Any = None,
+    index: int = 0,
 ) -> dict[str, list[str]]:
-    result: dict[str, list[str]] = {
-        COMMENT_PLACEMENT_BEFORE: (
-            consume_comments_before_node(loader, anchor_node) if before_comments is None else before_comments
-        ),
-        COMMENT_PLACEMENT_INLINE: [],
-    }
+    if before_comments is None:
+        before_comments = consume_comments_before(loader, anchor_node.start_mark.line)
+    inline: list[str] = []
+    # A comment just before a closing bracket has no following entry to claim it.
+    node = value_node or anchor_node
+    if loader.yaml_comments_before and isinstance(node, CollectionNode) and node.flow_style:
+        inline = consume_comments_before(loader, node.end_mark.line)
+    result = {COMMENT_PLACEMENT_BEFORE: before_comments, COMMENT_PLACEMENT_INLINE: inline}
     if not loader.yaml_comments_inline:
         return result
 
     inline_lines = {anchor_node.end_mark.line}
     if value_node is not None:
         inline_lines.add(value_node.end_mark.line)
+    if parent and parent.flow_style:
+        # A sibling or closing delimiter on the same line precedes any comment.
+        inline_lines.discard(parent.end_mark.line)
+        if inline_lines and index + 1 < len(parent.value):
+            sibling = parent.value[index + 1]
+            inline_lines.discard((sibling[0] if value_node is not None else sibling).start_mark.line)
     for line in sorted(inline_lines):
         comment = loader.yaml_comments_inline.pop(line, None)
         if comment is not None:
-            result[COMMENT_PLACEMENT_INLINE].append(comment)
+            inline.append(comment)
 
     return result
 
@@ -146,76 +151,59 @@ class CommentPreservingDumperMixin(Emitter):
             Serializer.serialize_node(cast(Serializer, self), node, parent, index)
             return
 
+        # Serialize flow collections (including empty ones) before their trailing comment.
+        trailing = isinstance(node, CollectionNode) and (node.flow_style or not node.value)
         dumper = cast(Any, self)
         original_emit = dumper.emit
 
         def emit_with_comments(event: Any) -> None:
-            if isinstance(event, (AliasEvent, CollectionStartEvent, ScalarEvent)):
+            if isinstance(event, NodeEvent):
                 comment_event = cast(Any, event)
                 if before:
                     comment_event.yaml_comment_before = before
-                if inline:
+                if inline and not trailing:
                     comment_event.yaml_comment_inline = inline
                 dumper.emit = original_emit
             original_emit(event)
 
-        dumper.emit = emit_with_comments
+        if before or not trailing:
+            dumper.emit = emit_with_comments
         try:
             Serializer.serialize_node(cast(Serializer, self), node, parent, index)
         finally:
             dumper.emit = original_emit
+        if trailing and inline:
+            self.write_inline_comments(inline)
 
     def expect_node(
         self, root: bool = False, sequence: bool = False, mapping: bool = False, simple_key: bool = False
-    ) -> Any:
-        if not (root or simple_key) and isinstance(self.event, CollectionStartEvent):
-            if hasattr(self.event, "yaml_comment_inline"):
-                self.write_inline_comments(self.event.yaml_comment_inline)
-        return Emitter.expect_node(self, root=root, sequence=sequence, mapping=mapping, simple_key=simple_key)
+    ) -> None:
+        if self.flow_level and self.event is not None and hasattr(self.event, "yaml_comment_before"):
+            self.write_inline_comments(self.event.yaml_comment_before)
+        Emitter.expect_node(self, root=root, sequence=sequence, mapping=mapping, simple_key=simple_key)
+        if self.event is not None and hasattr(self.event, "yaml_comment_inline"):
+            self.write_inline_comments(self.event.yaml_comment_inline)
 
     def expect_block_mapping_key(self, first: bool = False) -> Any:
-        if not first and isinstance(self.event, MappingEndEvent):
-            return Emitter.expect_block_mapping_key(self, first=first)
         if self.event is not None and hasattr(self.event, "yaml_comment_before"):
             self.write_comments_before(self.event.yaml_comment_before)
         return Emitter.expect_block_mapping_key(self, first=first)
 
     def expect_block_sequence_item(self, first: bool = False) -> Any:
-        if not first and isinstance(self.event, SequenceEndEvent):
-            return Emitter.expect_block_sequence_item(self, first=first)
         if self.event is not None and hasattr(self.event, "yaml_comment_before"):
             self.write_comments_before(self.event.yaml_comment_before)
         return Emitter.expect_block_sequence_item(self, first=first)
 
-    def process_scalar(self) -> None:
-        Emitter.process_scalar(self)
-        if self.event is not None and hasattr(self.event, "yaml_comment_inline"):
-            self.write_inline_comments(self.event.yaml_comment_inline)
-
     def write_comments_before(self, comments: list[str] | None) -> None:
         for comment in comments or []:
             self.write_indent()
-            self.write_comment(comment)
+            self.write_indicator("#" + comment, need_whitespace=True)
             self.write_line_break()
 
-    def write_inline_comments(self, comments: list[str] | None) -> None:
-        if not comments:
-            return
-        self.write_comment(comments[0])
-        for comment in comments[1:]:
-            self.write_line_break()
+    def write_inline_comments(self, comments: list[str]) -> None:
+        for i, comment in enumerate(comments):
+            if i:
+                self.write_indent()
+            self.write_indicator("#" + comment, need_whitespace=True)
+        if self.flow_level:
             self.write_indent()
-            self.write_comment(comment)
-
-    def write_comment(self, comment: str) -> None:
-        emitter = cast(Any, self)
-        data: Any = "#" + comment
-        if emitter.column and not emitter.whitespace:
-            data = " " + data
-        emitter.whitespace = False
-        emitter.indention = False
-        emitter.column += len(data)
-        emitter.open_ended = False
-        if emitter.encoding:
-            data = data.encode(emitter.encoding)
-        emitter.stream.write(data)

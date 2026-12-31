@@ -21,7 +21,7 @@ from .yaml_support import (
     COMMENT_PLACEMENT_BEFORE,
     COMMENT_PLACEMENT_INLINE,
     CommentPreservingLoader,
-    consume_comments_before_node,
+    consume_comments_before,
     consume_comments_for_node,
     make_mapping_comment_key,
     make_sequence_comment_annotation,
@@ -266,9 +266,9 @@ def get_loader(use_annotations=False, expand_aliases=True, expand_merge_keys=Tru
             return [loader.construct_object(i) for i in node.value]
         values, annotations = [], []
         for i, v_node in enumerate(node.value):
-            before_comments = consume_comments_before_node(loader, v_node)
+            before_comments = consume_comments_before(loader, v_node.start_mark.line)
             values.append(loader.construct_object(v_node))
-            comments = consume_comments_for_node(loader, v_node, before_comments=before_comments)
+            comments = consume_comments_for_node(loader, v_node, before_comments=before_comments, parent=node, index=i)
             for comment in comments[COMMENT_PLACEMENT_BEFORE]:
                 annotations.append(make_sequence_comment_annotation(COMMENT_PLACEMENT_BEFORE, i, comment))
             for comment in comments[COMMENT_PLACEMENT_INLINE]:
@@ -284,15 +284,17 @@ def get_loader(use_annotations=False, expand_aliases=True, expand_merge_keys=Tru
     def construct_mapping(loader, node):
         loader.flatten_mapping(node)  # TODO: is this needed?
         mapping = {}
-        for k_node, v_node in node.value:
+        for i, (k_node, v_node) in enumerate(node.value):
             key = loader.construct_object(k_node)
             if use_annotations:
-                before_comments = consume_comments_before_node(loader, k_node)
+                before_comments = consume_comments_before(loader, k_node.start_mark.line)
             value = loader.construct_object(v_node)
             mapping[key] = value
             if not use_annotations:
                 continue
-            comments = consume_comments_for_node(loader, k_node, v_node, before_comments=before_comments)
+            comments = consume_comments_for_node(
+                loader, k_node, v_node, before_comments=before_comments, parent=node, index=i
+            )
             if not isinstance(key, (str, bytes)):
                 continue
             tag = None
