@@ -1674,6 +1674,47 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.assertIn(b"UnicodeDecodeError", result.stderr)
         self.assertNotIn(b"Traceback", result.stderr)
 
+    def test_jq_subprocess_uses_utf8_encoding(self):
+        from unittest import mock
+
+        real_popen = subprocess.Popen
+        raw_utf8 = '{"greeting": "\u201cHello\u201d"}\n'.encode("utf-8")
+        self.assertIn(0x9D, raw_utf8)
+
+        for output_format in ("yaml", "json"):
+            with self.subTest(output_format=output_format):
+                recorded = {}
+                exit_codes = []
+
+                def fake_popen(cmd, _recorded=recorded, **kwargs):
+                    _recorded["kwargs"] = kwargs
+                    script = (
+                        f"import sys; sys.stdin.buffer.read(); sys.stdout.buffer.write({raw_utf8!r})"
+                        if kwargs.get("stdout") is subprocess.PIPE
+                        else "import sys; sys.stdin.buffer.read()"
+                    )
+                    proc = real_popen([sys.executable, "-c", script], **kwargs)
+                    _recorded["stdin_encoding"] = proc.stdin.encoding
+                    _recorded["stdout_encoding"] = proc.stdout.encoding if proc.stdout is not None else None
+                    return proc
+
+                output = io.StringIO()
+                with mock.patch("yq.subprocess.Popen", side_effect=fake_popen):
+                    yq(
+                        input_streams=[io.StringIO("greeting: \u201cHello\u201d\n")],
+                        output_stream=output,
+                        output_format=output_format,
+                        jq_args=["."],
+                        exit_func=exit_codes.append,
+                    )
+
+                self.assertEqual(exit_codes, [0])
+                self.assertEqual(recorded["kwargs"].get("encoding"), "utf-8")
+                self.assertEqual(recorded["stdin_encoding"], "utf-8")
+                if output_format == "yaml":
+                    self.assertEqual(recorded["stdout_encoding"], "utf-8")
+                    self.assertEqual(output.getvalue(), "greeting: \u201cHello\u201d\n")
+
     def test_in_place_yaml(self):
         with tempfile.NamedTemporaryFile() as tf, tempfile.NamedTemporaryFile() as tf2:
             tf.write(b"- foo\n- bar\n")
