@@ -41,6 +41,18 @@ class OrderedIndentlessDumper(yaml.SafeDumper):
         self.write_indent()
         super().expect_document_root()
 
+    def analyze_scalar(self, scalar):
+        analysis = super().analyze_scalar(scalar)
+        # With allow_unicode, PyYAML emits U+0085 (NEL) raw inside single-quoted
+        # and block scalars, but a YAML parser reads it back as a line break.
+        # Only a double-quoted scalar can escape it (as \N).
+        if "\x85" in scalar:
+            analysis.allow_flow_plain = False
+            analysis.allow_block_plain = False
+            analysis.allow_single_quoted = False
+            analysis.allow_block = False
+        return analysis
+
 
 class OrderedDumper(OrderedIndentlessDumper):
     def increase_indent(self, flow=False, indentless=False):
