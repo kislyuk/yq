@@ -576,6 +576,7 @@ def yq(
             stdout=subprocess.PIPE if converting_output else None,
             close_fds=False,
             universal_newlines=True,
+            encoding="utf-8",
             bufsize=64 * 1024,
         )
     except OSError as e:
