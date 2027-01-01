@@ -132,8 +132,11 @@ XML support
 the ``xq --xml-output``/``xq -x`` option. Multiple XML documents can be passed in separate files/streams as
 ``xq a.xml b.xml``. Use ``--xml-item-depth`` to descend into large documents, streaming their contents without loading
 the full doc into memory (for example, stream a `Wikipedia database dump <https://dumps.wikimedia.org>`_ with
-``cat enwiki-*.xml.bz2 | bunzip2 | xq . --xml-item-depth=2``). Entity expansion and DTD resolution is disabled to avoid
-XML parsing vulnerabilities. Use ``python -m yq.xq`` if you want to ensure a specific Python runtime.
+``cat enwiki-*.xml.bz2 | bunzip2 | xq . --xml-item-depth=2``). Use ``--xml-process-namespaces`` to expand namespace
+URIs in element and attribute names, and repeatable ``--xml-namespace URI=PREFIX`` to map a namespace URI to a short
+prefix (for example ``xq --xml-namespace 'http://purl.org/dc/elements/1.1/=dc' .``). Entity expansion and DTD
+resolution is disabled to avoid XML parsing vulnerabilities. Use ``python -m yq.xq`` if you want to ensure a specific
+Python runtime.
 
 TOML support
 ------------

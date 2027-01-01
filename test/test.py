@@ -1759,6 +1759,59 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.run_yq("[1]", ["-x", "."], expect_exit_codes=[err])
 
+    def test_xq_namespaces(self):
+        xml = '<root xmlns:ns="http://example.com/ns"><ns:item attr="1">v</ns:item><plain>x</plain></root>'
+        # Default parsing is unchanged: prefixes stay as written and xmlns is an attribute.
+        self.assertEqual(
+            self.run_yq(xml, ["-y", "."], input_format="xml"),
+            "root:\n  '@xmlns:ns': http://example.com/ns\n  ns:item:\n    '@attr': '1'\n    '#text': v\n  plain: x\n",
+        )
+        # --xml-process-namespaces expands element names to namespace URIs.
+        self.assertEqual(
+            self.run_yq(xml, ["-y", "--xml-process-namespaces", "."], input_format="xml"),
+            "root:\n"
+            "  '@xmlns':\n"
+            "    ns: http://example.com/ns\n"
+            "  http://example.com/ns:item:\n"
+            "    '@attr': '1'\n"
+            "    '#text': v\n"
+            "  plain: x\n",
+        )
+        # --xml-namespace maps a URI back to a short prefix and implies processing.
+        mapped = (
+            "root:\n"
+            "  '@xmlns':\n"
+            "    ns: http://example.com/ns\n"
+            "  ns:item:\n"
+            "    '@attr': '1'\n"
+            "    '#text': v\n"
+            "  plain: x\n"
+        )
+        self.assertEqual(
+            self.run_yq(xml, ["-y", "--xml-namespace", "http://example.com/ns=ns", "."], input_format="xml"), mapped
+        )
+        # An empty prefix drops the namespace from names.
+        self.assertEqual(
+            self.run_yq(xml, ["-y", "--xml-namespace", "http://example.com/ns=", "."], input_format="xml"),
+            "root:\n"
+            "  '@xmlns':\n"
+            "    ns: http://example.com/ns\n"
+            "  item:\n"
+            "    '@attr': '1'\n"
+            "    '#text': v\n"
+            "  plain: x\n",
+        )
+        # The mapped form also round-trips back to XML.
+        self.assertEqual(
+            self.run_yq(xml, ["-x", "--xml-namespace", "http://example.com/ns=ns", "."], input_format="xml"),
+            '<root xmlns:ns="http://example.com/ns">\n  <ns:item attr="1">v</ns:item>\n  <plain>x</plain>\n</root>\n',
+        )
+        # Malformed URI=PREFIX values are rejected by argparse (exit code 2, no traceback).
+        self.assertEqual(
+            self.run_yq(xml, ["--xml-namespace", "bad", "-y", "."], input_format="xml", expect_exit_codes=[2]),
+            "",
+        )
+
     def test_xq_dtd(self):
         with tempfile.TemporaryFile() as tf:
             tf.write(b'<a><b c="d">e</b><b>f</b></a>')

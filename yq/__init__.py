@@ -283,6 +283,8 @@ def yq(
     xml_item_depth=0,
     xml_dtd=False,
     xml_force_list=frozenset(),
+    xml_process_namespaces=False,
+    xml_namespace=None,
     xml_short_empty_elements=False,
     explicit_start=False,
     explicit_end=False,
@@ -412,10 +414,14 @@ def yq(
                 raise ValueError("xml_item_depth is not supported with xq -x")
 
             emit_entry = partial(emit_xml_entry, out_stream=jq.stdin)
+            xml_namespaces = dict(xml_namespace) if xml_namespace else None
+            process_namespaces = xml_process_namespaces or bool(xml_namespaces)
             for input_stream in read_yq_inputs():
                 xml_doc = xmltodict.parse(
                     input_stream.buffer if isinstance(input_stream, io.TextIOWrapper) else input_stream.read(),
                     disable_entities=True,
+                    process_namespaces=process_namespaces,
+                    namespaces=xml_namespaces,
                     force_list=xml_force_list,
                     item_depth=xml_item_depth,
                     item_callback=emit_entry,
