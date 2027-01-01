@@ -119,6 +119,9 @@ def parse_cli_args_and_run_yq(args, input_format, program_name):
 
         argcomplete.autocomplete(parser)
     args, jq_args = parser.parse_known_intermixed_args(args=args)
+    if args.xml_item_depth < 0:
+        parser.error("--xml-item-depth must be non-negative")
+
     null_input = False
 
     for arg, values in vars(args).pop("jq_options") or []:

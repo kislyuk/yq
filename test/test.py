@@ -1715,6 +1715,19 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         self.assertTrue(self.run_yq("", ["-y", "--explicit-start", ".", test_doc]).startswith("---"))
         self.assertTrue(self.run_yq("", ["-y", "--explicit-end", ".", test_doc]).endswith("...\n"))
 
+    def test_xq_rejects_negative_item_depth(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "yq.xq", "--xml-item-depth=-1", "."],
+            input=b"<root><item>a</item></root>",
+            check=False,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, b"")
+        self.assertIn(b"--xml-item-depth", result.stderr)
+        self.assertIn(b"non-negative", result.stderr)
+
     def test_xq(self):
         self.assertEqual(self.run_yq("<foo/>", ["."], input_format="xml"), "")
         self.assertEqual(self.run_yq("<foo/>", ["--xml-item-depth=2", "."], input_format="xml"), "")
