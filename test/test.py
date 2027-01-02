@@ -1821,6 +1821,29 @@ with mock.patch("yq.parse_cli_args_and_run_yq", run):
         )
         self.assertEqual(self.run_yq(toml_doc, ["-T", ".foo"], input_format="toml"), "bar = 2 # bar\nbaz = 'x'\n")
 
+    def test_tomlq_roundtrip_add_nested_inline_table(self):
+        import tomlkit
+        from tomlkit.items import InlineTable
+
+        source = "inline = { x = 1 } # keep\n"
+        jq_filter = ".inline.details = {nested: {count: 2}}"
+        output = self.run_yq(source, ["-T", jq_filter], input_format="toml")
+        doc = tomlkit.parse(output)
+        self.assertIn("# keep", output)
+        self.assertEqual(doc.unwrap(), {"inline": {"x": 1, "details": {"nested": {"count": 2}}}})
+        self.assertIsInstance(doc["inline"], InlineTable)
+
+        with tempfile.NamedTemporaryFile() as stream:
+            stream.write(source.encode())
+            stream.seek(0)
+            self.run_yq("", ["-i", "-T", jq_filter, stream.name], input_format="toml")
+            self.assertEqual(stream.read().decode(), output)
+
+        # Adding a mapping to a normal table must still produce a normal table.
+        output = self.run_yq("[a]\nx = 1\n", ["-T", ".a.details = {count: 2}"], input_format="toml")
+        self.assertIn("[a.details]", output)
+        self.assertEqual(tomlkit.parse(output).unwrap(), {"a": {"x": 1, "details": {"count": 2}}})
+
     def test_abbrev_opt_collisions(self):
         with tempfile.TemporaryFile() as tf, tempfile.TemporaryFile() as tf2:
             self.assertEqual(
