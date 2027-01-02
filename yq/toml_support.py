@@ -64,7 +64,7 @@ def _apply_mapping(container, data):
             if replacement is not current:
                 container[key] = replacement
         else:
-            container[key] = _new_item(value)
+            container[key] = _new_item(value, inline=isinstance(container, InlineTable))
 
     return container
 
@@ -146,10 +146,10 @@ def _copy_trivia(source, target):
         target.trivia.trail = source.trivia.trail
 
 
-def _new_item(value):
+def _new_item(value, inline=False):
     value = _new_plain_value(value)
     if isinstance(value, dict):
-        table = tomlkit.table()
+        table = tomlkit.inline_table() if inline else tomlkit.table()
         _apply_mapping(table, value)
         return table
     if isinstance(value, list):
